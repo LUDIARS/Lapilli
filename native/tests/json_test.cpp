@@ -105,3 +105,64 @@ LAPILLI_TEST("an existing budget is shared by several documents") {
     LAPILLI_CHECK(parse("[3,4]", budget).is_array());
     LAPILLI_CHECK_THROWS_AS(parse("[5,6]", budget), JsonError);
 }
+
+namespace {
+JsonErrorKind strict_kind(std::string_view text, const StrictOptions& options = {}) {
+    try {
+        (void)parse_strict(text, options);
+    } catch (const JsonError& error) {
+        return error.kind();
+    }
+    LAPILLI_CHECK(false);
+    return JsonErrorKind::invalid;
+}
+} // namespace
+
+LAPILLI_TEST("parse_strict refuses duplicate keys at any depth (parse keeps the last, as JSON.parse)") {
+    LAPILLI_CHECK_EQ(parse(R"({"a":1,"a":2})")["a"].get<int>(), 2);
+    LAPILLI_CHECK(strict_kind(R"({"a":1,"a":2})") == JsonErrorKind::duplicate_key);
+    LAPILLI_CHECK(strict_kind(R"([{"x":{"k":1,"k":[]}}])") == JsonErrorKind::duplicate_key);
+    LAPILLI_CHECK(strict_kind("{\"\\u00e9\":1,\"\xC3\xA9\":2}") == JsonErrorKind::duplicate_key);
+    LAPILLI_CHECK_EQ(std::string(kind_name(JsonErrorKind::duplicate_key)), std::string("duplicate_key"));
+    // The same key in sibling or nested objects, and keys differing only after a NUL, are distinct.
+    LAPILLI_CHECK(parse_strict(R"([{"a":1},{"a":2}])").size() == 2);
+    LAPILLI_CHECK(parse_strict(R"({"a":{"a":1}})")["a"]["a"].get<int>() == 1);
+    LAPILLI_CHECK(parse_strict(R"({"a\u0000":1,"a":2})").size() == 2);
+}
+
+LAPILLI_TEST("parse_strict refuses a byte order mark and the integer -0 unless asked") {
+    LAPILLI_CHECK(parse("\xEF\xBB\xBF[1]").is_array());
+    LAPILLI_CHECK(strict_kind("\xEF\xBB\xBF[1]") == JsonErrorKind::invalid);
+    for (const char* text : {"-0", "[1,-0]", "{\"n\":-0}", " -0 "})
+        LAPILLI_CHECK(strict_kind(text) == JsonErrorKind::invalid);
+    const Json zero = parse_strict("[-0]", StrictOptions{{}, true});
+    LAPILLI_CHECK(zero[0].is_number_integer() && zero[0].get<std::int64_t>() == 0);
+    // Doubles and strings that only look like -0 are not the integer -0.
+    LAPILLI_CHECK(parse_strict("[-0.0,-0e1,-0E1,-10,\"-0\",\"\\\"-0\"]").size() == 6);
+}
+
+LAPILLI_TEST("parse_strict keeps parse's limits, errors and exact integers") {
+    LAPILLI_CHECK(strict_kind("[[[[[1]]]]]", StrictOptions{JsonLimits{100, 100, 4}}) == JsonErrorKind::too_deep);
+    LAPILLI_CHECK(strict_kind("[1,2,3,4]", StrictOptions{JsonLimits{100, 4, 8}}) == JsonErrorKind::too_large);
+    for (const char* text : {"\"\xFF\"", "[1e400]", "\"\\ud800\"", "[1,]", "1 2", "// c\n1"})
+        LAPILLI_CHECK(strict_kind(text) == JsonErrorKind::invalid);
+    const Json big = parse_strict("[18446744073709551615,-9223372036854775808]");
+    LAPILLI_CHECK_EQ(big[0].get<std::uint64_t>(), 18446744073709551615ULL);
+    LAPILLI_CHECK_EQ(big[1].get<std::int64_t>(), std::numeric_limits<std::int64_t>::min());
+}
+
+LAPILLI_TEST("objects with many keys parse in linear time; parse keeps the first position and the last value of a key") {
+    // ordered_json's own insert searches the object for every key (O(n^2)); this would not finish.
+    constexpr std::size_t count = 300000;
+    std::string text = "{";
+    for (std::size_t i = 0; i < count; ++i) text += (i ? ",\"k" : "\"k") + std::to_string(i) + "\":" + std::to_string(i);
+    text += '}';
+    const Json strict = parse_strict(text);
+    LAPILLI_CHECK_EQ(strict.size(), count);
+    LAPILLI_CHECK_EQ(strict.begin().key(), std::string("k0"));
+    LAPILLI_CHECK_EQ(strict["k299999"].get<std::size_t>(), count - 1);
+    LAPILLI_CHECK_EQ(parse(text, JsonLimits{16u << 20, 2 * count + 1, 8}).size(), count);
+
+    const Json last = parse(R"({"a":1,"b":{"c":2},"a":[3],"b":4})");
+    LAPILLI_CHECK_EQ(last.dump(), std::string(R"({"a":[3],"b":4})"));
+}

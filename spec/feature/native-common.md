@@ -49,7 +49,7 @@ Lorica commit `cab4f12086e30484f249d1b4aa479bf7cdec13a9` (`Lorica::boundary`, `l
 | ヘッダ | 名前空間 | 内容 |
 |---|---|---|
 | `lapilli/budget.hpp` | `lapilli` | `BudgetExceeded`, `Budget` (Lorica 予算の throw 版), `byte_limits`, `unlimited`, `checked_add/multiply` |
-| `lapilli/json.hpp` | `lapilli::json` | `Json = nlohmann::ordered_json`、`JsonLimits{max_bytes,max_elements,max_depth}`、`parse(text, limits)` → `JsonError{too_large\|too_deep\|invalid}`、`parse(text, lorica::input_budget&)` (既存予算に課金)、`try_parse(…, &why, &kind)`、`stringify(v, indent)` (= `JSON.stringify`)、`number_to_js_string` (= `String(n)`: `NaN`/`Infinity`)、`number_to_json` (非有限は `null`)、`append_json_string/number`、`js_number_value` (2^53 超の整数は JSON.parse と同じく double に丸める) |
+| `lapilli/json.hpp` | `lapilli::json` | `Json = nlohmann::ordered_json`、`JsonLimits{max_bytes,max_elements,max_depth}`、`parse(text, limits)` → `JsonError{too_large\|too_deep\|invalid}`、`parse_strict(text, {limits, negative_zero_as_integer})` (署名・正規形の入力用: 重複キーを `duplicate_key`、BOM と整数 `-0` を `invalid` で拒む。`-0` は指定で整数 0)、`parse(text, lorica::input_budget&)` (既存予算に課金)、`try_parse(…, &why, &kind)`、`stringify(v, indent)` (= `JSON.stringify`)、`number_to_js_string` (= `String(n)`: `NaN`/`Infinity`)、`number_to_json` (非有限は `null`)、`append_json_string/number`、`js_number_value` (2^53 超の整数は JSON.parse と同じく double に丸める) |
 | `lapilli/text.hpp` | `lapilli::text` | `is_valid_utf8` / `sanitize_utf8` (WHATWG デコーダと同じ: 最大不正部分ごとに U+FFFD 1 個)、`to_utf16/to_utf8`、`js_length` / `js_compare` / `JsLess` / `js_slice` (UTF-16 単位)、`js_trim(_start/_end)`、`js_split` / `js_join`、`ascii_lower/upper/iequals`、`split(text, char)`、`starts_with` / `ends_with` |
 | `lapilli/js_math.hpp` | `lapilli::js_math` | `js_min/max` (NaN 伝播・-0 < +0)、`js_round`、`js_to_number` (= `Number(text)`)、`js_to_fixed`、`js_is_integer`、`js_is_safe_integer` |
 | `lapilli/process.hpp` | `lapilli::process` | 同期 `run(Spec, const std::atomic<bool>* cancel)` → `Result{spawn_error?{kind,errno_name,message}, exit_code, signal, timed_out, cancelled, output_overflow, out, err, err_dropped, duration}`。`Spec{argv, cwd, env_mode (inherit_overlay/replace/empty), env, env_remove, stdin_data, timeout, max_stdout, max_stderr, capture_stdout, stderr_tail_only, hide_window}`。`find_executable`, `find_executable_with(SearchRules)` (Windows の PATHEXT 規則を任意 OS でテスト可能)、`quote_windows_argument`, `windows_command_line`, `is_shell_script_name`, `current_environment`, `env_get` |
@@ -174,4 +174,6 @@ target_link_libraries(my_target PRIVATE Lapilli::core Lapilli::net)
   専用スレッドで使うか、Odeum の実装を移す。
 - WebSocket (Curare / Manus / Tirocinium / Discutere がそれぞれ持つ) の共通化。
 - `JSON.parse("1e400")` は JS では Infinity だが本ライブラリでは `invalid`。
+- `parse_strict` は JSON.parse と意図的に違う (重複キー・BOM・`-0` を拒む)。署名する JSON (RFC 8785 の入力・トークン・受領証・manifest) を、読み手ごとに別の値に読ませないため。
+- `parse` と `parse_strict` は nlohmann の SAX から自前で木を作る。`ordered_json` の object への挿入は毎回キーを線形に探すので、そのまま読むと n キーの object が O(n²) になる (100 万キーで数分)。開いている object ごとにキーのハッシュ索引を持ち、同じキーは最初の位置に最後の値を入れる (nlohmann の parse と同じ結果)。
 - IDNA (非 ASCII ホスト名) は拒否。

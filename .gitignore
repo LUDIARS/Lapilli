@@ -10,3 +10,6 @@ logs/
 # C++ パーツのビルドディレクトリ (cpp/README.md)
 /cpp/build*/
 /cpp/*/build*/
+
+# scripts/verify.cmd のビルド先
+/build-native/

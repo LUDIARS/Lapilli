@@ -14,6 +14,27 @@
       "includes": ["native/include"],
       "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
       "packages": ["odeum-json-3-11-3", "discutere-lorica-cab4f120"]
+    },
+    {
+      "file": "native/src/core/json.cpp",
+      "standard": "c++20",
+      "includes": ["native/include"],
+      "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
+      "packages": ["odeum-json-3-11-3", "discutere-lorica-cab4f120"]
+    },
+    {
+      "file": "native/tests/json_test.cpp",
+      "standard": "c++20",
+      "includes": ["native/include"],
+      "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
+      "packages": ["odeum-json-3-11-3", "discutere-lorica-cab4f120"]
+    },
+    {
+      "file": "native/tests/fs_test.cpp",
+      "standard": "c++20",
+      "includes": ["native/include"],
+      "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
+      "packages": ["odeum-json-3-11-3", "discutere-lorica-cab4f120"]
     }
   ]
 }

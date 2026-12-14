@@ -6,7 +6,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <string>
 #include <system_error>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace lapilli::json {
 
@@ -16,6 +20,119 @@ constexpr std::uint64_t kExact = 9007199254740992ULL; // 2^53
 
 [[noreturn]] void fail(JsonErrorKind kind, const std::string& what) { throw JsonError(kind, what); }
 
+// Builds the tree from nlohmann's SAX events. ordered_json's object insert (operator[] / emplace)
+// searches the whole object for the key first, which makes parsing an object of n keys O(n^2):
+// a few MiB of text with a million short keys would keep a thread busy for minutes. Each open
+// object here keeps a hash index of its keys and appends to the underlying vector directly.
+// Equal keys keep the first position and the last value (what nlohmann's own parser produces),
+// or fail as duplicate_key under parse_strict.
+class TreeBuilder {
+public:
+    TreeBuilder(lorica::input_budget& budget, bool reject_duplicate_keys) : budget_(budget), reject_duplicates_(reject_duplicate_keys) {}
+
+    bool null() { return scalar(Json(nullptr)); }
+    bool boolean(bool value) { return scalar(Json(value)); }
+    bool number_integer(Json::number_integer_t value) { return scalar(Json(value)); }
+    bool number_unsigned(Json::number_unsigned_t value) { return scalar(Json(value)); }
+    bool number_float(Json::number_float_t value, const std::string& /*text*/) { return scalar(Json(value)); }
+    bool string(std::string& value) { return scalar(Json(std::move(value))); }
+    bool binary(Json::binary_t& value) { return scalar(Json::binary(std::move(value))); }
+    bool start_object(std::size_t /*elements*/) { return open(Json::object()); }
+    bool start_array(std::size_t /*elements*/) { return open(Json::array()); }
+    bool end_object() { return close(); }
+    bool end_array() { return close(); }
+    bool key(std::string& name) {
+        if (!budget_.consume(0, 1, 0)) fail(JsonErrorKind::too_large, "JSON has more values than its budget");
+        Frame& frame = open_.back();
+        auto& members = static_cast<Json::object_t::Container&>(frame.node->get_ref<Json::object_t&>());
+        const auto [slot, added] = frame.keys.try_emplace(name, members.size());
+        if (!added && reject_duplicates_) fail(JsonErrorKind::duplicate_key, "JSON object has a duplicate key");
+        if (added) members.emplace_back(std::move(name), nullptr);
+        frame.slot = slot->second;
+        return true;
+    }
+    bool parse_error(std::size_t /*position*/, const std::string& /*token*/, const Json::exception& error) {
+        fail(JsonErrorKind::invalid, error.what());
+    }
+
+    Json take() { return std::move(root_); }
+
+private:
+    struct Frame {
+        Json* node;
+        std::unordered_map<std::string, std::size_t> keys; // objects only
+        std::size_t slot = 0;                               // member the next value fills (objects only)
+    };
+
+    Json* place(Json&& value) {
+        if (open_.empty()) {
+            root_ = std::move(value);
+            return &root_;
+        }
+        Frame& parent = open_.back();
+        if (parent.node->is_array()) {
+            auto& items = parent.node->get_ref<Json::array_t&>();
+            items.push_back(std::move(value));
+            return &items.back();
+        }
+        auto& members = static_cast<Json::object_t::Container&>(parent.node->get_ref<Json::object_t&>());
+        Json& member = members[parent.slot].second;
+        member = std::move(value);
+        return &member;
+    }
+    bool scalar(Json&& value) {
+        if (!budget_.consume(0, 1, 0)) fail(JsonErrorKind::too_large, "JSON has more values than its budget");
+        place(std::move(value));
+        return true;
+    }
+    bool open(Json&& container) {
+        if (!budget_.permits_depth(open_.size() + 1)) fail(JsonErrorKind::too_deep, "JSON nests deeper than its budget");
+        if (!budget_.consume(0, 1, 1)) fail(JsonErrorKind::too_large, "JSON has more values than its budget");
+        // A container's address stays put while it is open: its parent gets no new element until it closes.
+        open_.push_back(Frame{place(std::move(container)), {}, 0});
+        return true;
+    }
+    bool close() {
+        open_.pop_back();
+        return true;
+    }
+
+    lorica::input_budget& budget_;
+    bool reject_duplicates_;
+    Json root_;
+    std::vector<Frame> open_;
+};
+
+Json parse_charged(std::string_view text, lorica::input_budget& budget, bool reject_duplicate_keys) {
+    if (!budget.consume(text.size(), 0, 1)) fail(JsonErrorKind::too_large, "JSON text exceeds its byte budget");
+    TreeBuilder builder(budget, reject_duplicate_keys);
+    try {
+        if (!Json::sax_parse(text.begin(), text.end(), &builder, Json::input_format_t::json, /*strict=*/true, /*ignore_comments=*/false))
+            fail(JsonErrorKind::invalid, "JSON text is not valid");
+    } catch (const nlohmann::json::exception& error) {
+        fail(JsonErrorKind::invalid, error.what());
+    }
+    return builder.take();
+}
+
+// True when valid JSON text has the number token "-0" (not "-0.5", "-0e1": those are doubles).
+bool has_negative_zero_integer(std::string_view text) noexcept {
+    bool in_string = false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (in_string) {
+            if (c == '\\') ++i;
+            else if (c == '"') in_string = false;
+        } else if (c == '"') {
+            in_string = true;
+        } else if (c == '-' && i + 1 < text.size() && text[i + 1] == '0') {
+            const char next = i + 2 < text.size() ? text[i + 2] : ' ';
+            if (next != '.' && next != 'e' && next != 'E') return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 const char* kind_name(JsonErrorKind kind) noexcept {
@@ -23,33 +140,21 @@ const char* kind_name(JsonErrorKind kind) noexcept {
     case JsonErrorKind::too_large: return "too_large";
     case JsonErrorKind::too_deep: return "too_deep";
     case JsonErrorKind::invalid: return "invalid";
+    case JsonErrorKind::duplicate_key: return "duplicate_key";
     }
     return "invalid";
 }
 
-Json parse(std::string_view text, lorica::input_budget& budget) {
-    if (!budget.consume(text.size(), 0, 1)) fail(JsonErrorKind::too_large, "JSON text exceeds its byte budget");
-    Json::parser_callback_t charge = [&budget](int depth, Json::parse_event_t event, Json& /*parsed*/) {
-        switch (event) {
-        case Json::parse_event_t::object_start:
-        case Json::parse_event_t::array_start:
-            if (!budget.permits_depth(static_cast<std::size_t>(depth) + 1)) fail(JsonErrorKind::too_deep, "JSON nests deeper than its budget");
-            if (!budget.consume(0, 1, 1)) fail(JsonErrorKind::too_large, "JSON has more values than its budget");
-            break;
-        case Json::parse_event_t::value:
-        case Json::parse_event_t::key:
-            if (!budget.consume(0, 1, 0)) fail(JsonErrorKind::too_large, "JSON has more values than its budget");
-            break;
-        default:
-            break;
-        }
-        return true;
-    };
-    try {
-        return Json::parse(text.begin(), text.end(), charge, /*allow_exceptions=*/true, /*ignore_comments=*/false);
-    } catch (const nlohmann::json::exception& error) {
-        fail(JsonErrorKind::invalid, error.what());
-    }
+Json parse(std::string_view text, lorica::input_budget& budget) { return parse_charged(text, budget, false); }
+
+Json parse_strict(std::string_view text, const StrictOptions& options) {
+    // nlohmann skips a UTF-8 BOM; RFC 8259 forbids sending one, and a signed text must have one reading.
+    if (text.substr(0, 3) == "\xEF\xBB\xBF") fail(JsonErrorKind::invalid, "JSON text starts with a byte order mark");
+    lorica::input_budget budget(options.limits.budget());
+    Json value = parse_charged(text, budget, true);
+    if (!options.negative_zero_as_integer && has_negative_zero_integer(text))
+        fail(JsonErrorKind::invalid, "JSON has the integer -0");
+    return value;
 }
 
 Json parse(std::string_view text, const JsonLimits& limits) {

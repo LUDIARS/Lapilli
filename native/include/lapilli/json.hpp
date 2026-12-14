@@ -6,6 +6,9 @@
 //    numbers as null, integers beyond 2^53 printed as the double JSON.parse would have made.
 //  Known difference: a number literal that overflows a double ("1e400") is `invalid` here
 //  (JSON.parse gives Infinity).
+//  - parse_strict(): for signed and canonical data (RFC 8785 input, tokens, receipts, manifests),
+//    where the JSON.parse leniencies would let two readers see different values: duplicate object
+//    keys (JSON.parse keeps the last), a leading byte order mark and the integer "-0" are refused.
 #pragma once
 
 #include "lapilli/budget.hpp"
@@ -39,7 +42,7 @@ struct JsonLimits {
     }
 };
 
-enum class JsonErrorKind { too_large, too_deep, invalid };
+enum class JsonErrorKind { too_large, too_deep, invalid, duplicate_key };
 
 class JsonError : public std::runtime_error {
 public:
@@ -50,7 +53,7 @@ private:
     JsonErrorKind kind_;
 };
 
-/** "too_large" / "too_deep" / "invalid". */
+/** "too_large" / "too_deep" / "invalid" / "duplicate_key". */
 const char* kind_name(JsonErrorKind kind) noexcept;
 
 /** JSON.parse(text) within `limits`. Throws JsonError. */
@@ -60,6 +63,16 @@ Json parse(std::string_view text, lorica::input_budget& budget);
 /** parse() that returns nullopt instead of throwing; `why` (optional) receives the message. */
 std::optional<Json> try_parse(std::string_view text, const JsonLimits& limits = {}, std::string* why = nullptr,
                               JsonErrorKind* kind = nullptr);
+
+struct StrictOptions {
+    JsonLimits limits{};
+    /** Read the integer "-0" as 0 (RFC 8785 canonicalization) instead of refusing it as invalid. */
+    bool negative_zero_as_integer = false;
+};
+
+/** parse() that also refuses duplicate keys (compared as bytes after unescaping, at any depth:
+ *  duplicate_key), a UTF-8 byte order mark and, unless allowed, the integer "-0" (invalid). Throws JsonError. */
+Json parse_strict(std::string_view text, const StrictOptions& options = {});
 
 /** JSON.stringify(value) (indent 0) or JSON.stringify(value, null, indent) (indent clamped to 0..10). */
 std::string stringify(const Json& value, int indent = 0);
