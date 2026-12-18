@@ -23,10 +23,10 @@ pnpm からは見えない。
 
 ## 依存 (閉じた許可リスト)
 
-C++20 標準ライブラリ / OS API / Boost 1.87.0 のヘッダ (Asio・Beast、`boost-1.87.0-b2-nodocs.zip`
+C++23 標準ライブラリ / OS API / Boost 1.87.0 のヘッダ (Asio・Beast、`boost-1.87.0-b2-nodocs.zip`
 SHA256 `40efbb1f…0d42`、ヘッダのみ = SOURCE_SUBDIR に存在しないディレクトリを指定) /
 nlohmann_json 3.11.3 (`json.tar.xz` SHA256 `d6c65aca…757d`) / OpenSSL 3 (`find_package`) /
-Lorica commit `cab4f12086e30484f249d1b4aa479bf7cdec13a9` (`Lorica::boundary`, `lorica_harden_target`)。
+Lorica commit `8ca65b83061d828f2b4cb044c50e0ba20214e64e` (`Lorica::boundary`, `lorica_harden_target`)。
 これ以外は追加しない。
 
 ## 不変条件

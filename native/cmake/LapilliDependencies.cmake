@@ -1,6 +1,6 @@
-# Dependencies of the Lapilli native library. The allow-list is closed: the C++20 standard
+# Dependencies of the Lapilli native library. The allow-list is closed: the C++23 standard
 # library, OS APIs, Boost 1.87.0 headers (Asio / Beast), nlohmann_json 3.11.3, OpenSSL 3 and
-# Lorica (cab4f12). Nothing else may be added here.
+# Lorica (8ca65b8). Nothing else may be added here.
 #
 # Every dependency is reused when the consumer already has it:
 #   - Lorica:        an existing Lorica::boundary target (and lorica_harden_target()), or
@@ -25,7 +25,7 @@ if(NOT TARGET Lorica::boundary)
   else()
     FetchContent_Declare(lorica
       GIT_REPOSITORY https://github.com/LUDIARS/Lorica.git
-      GIT_TAG cab4f12086e30484f249d1b4aa479bf7cdec13a9)
+      GIT_TAG 8ca65b83061d828f2b4cb044c50e0ba20214e64e)
     FetchContent_MakeAvailable(lorica)
   endif()
 endif()

@@ -80,7 +80,7 @@ private:
     std::vector<Line> carry_;
     std::string rest_;
     bool pending_cr_ = false;
-    lorica::input_budget budget_;
+    std::optional<lorica::input_budget> budget_; // always engaged; re-created for each line
     bool any_ = false;
     bool over_ = false;
     bool skip_lf_ = false;

@@ -7,19 +7,19 @@
 
 namespace lapilli::lines {
 
-LineSplitter::LineSplitter(Options options) : options_(options), budget_(byte_limits(options.max_line)) {}
+LineSplitter::LineSplitter(Options options) : options_(options), budget_(std::in_place, byte_limits(options.max_line)) {}
 
 bool LineSplitter::append(std::string_view bytes) {
     any_ = true;
     if (bytes.empty() || over_) return false; // past the limit: the rest of the line is not stored
-    if (budget_.consume(bytes.size(), 0, 0)) {
+    if (budget_->consume(bytes.size(), 0, 0)) {
         current_.append(bytes);
         return false;
     }
     over_ = true;
     if (options_.overflow == Overflow::truncate_emit) {
-        const std::size_t room = budget_.remaining().bytes;
-        (void)budget_.consume(room, 0, 0);
+        const std::size_t room = budget_->remaining().bytes;
+        (void)budget_->consume(room, 0, 0);
         current_.append(bytes.substr(0, room));
         return false;
     }
@@ -31,7 +31,7 @@ std::optional<Line> LineSplitter::end_line() {
     const bool was_over = over_;
     Line line{std::move(current_), was_over};
     current_.clear();
-    budget_ = lorica::input_budget(byte_limits(options_.max_line));
+    budget_.emplace(byte_limits(options_.max_line)); // a new line gets a new budget (input_budget is not assignable)
     any_ = false;
     over_ = false;
     if (was_over && options_.overflow != Overflow::truncate_emit) {

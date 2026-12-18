@@ -6,8 +6,8 @@ crypto, `node:util` parseArgs, a WHATWG URL subset, a Beast HTTP server and clie
 `claude -p` / `codex exec` one-shot launch boundary. Namespace `lapilli`. The full contract
 (limits, error kinds, per-repo wrappers) is in `spec/feature/native-common.md`.
 
-Dependencies: C++20, OS APIs, Boost 1.87.0 headers, nlohmann_json 3.11.3, OpenSSL 3, Lorica
-`cab4f12` — nothing else.
+Dependencies: C++23, OS APIs, Boost 1.87.0 headers, nlohmann_json 3.11.3, OpenSSL 3, Lorica
+`8ca65b8` — nothing else.
 
 ## Targets
 
