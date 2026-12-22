@@ -12,9 +12,14 @@
 //
 // Handlers may answer later and from any thread: they receive the Request and a Responder whose
 // send() can be called once (copies share it). HEAD responses keep Content-Length and send no body.
+//
+// WebSocket: a request with ServerRequest::upgrade set may be answered with Responder::upgrade
+// instead of send() (lapilli/http/websocket.hpp). The connection then counts against
+// max_connections until it ends; the other limits above no longer apply to it.
 #pragma once
 
 #include "lapilli/http/common.hpp"
+#include "lapilli/http/websocket.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -43,6 +48,8 @@ struct ServerRequest {
     /** 11 for HTTP/1.1, 10 for HTTP/1.0. */
     int version = 11;
     bool keep_alive = true;
+    /** A WebSocket upgrade request (GET, HTTP/1.1, the handshake headers): Responder::upgrade can answer it. */
+    bool upgrade = false;
 
     [[nodiscard]] std::optional<std::string> header(std::string_view name) const { return header_value(headers, name); }
 };
@@ -51,6 +58,8 @@ struct ServerResponse {
     int status = 200;
     Headers headers;
     std::string body;
+    /** Close the connection after this response (`Connection: close`) even when the request allowed keep-alive. */
+    bool close = false;
 
     /** status + `Content-Type: application/json; charset=utf-8` + body. */
     static ServerResponse json(int status, std::string body);
@@ -65,6 +74,15 @@ public:
     bool send(ServerResponse response) const;
     /** True once a response was sent (by send, a timeout or an error). */
     [[nodiscard]] bool sent() const;
+    /**
+     * Answers an upgrade request by opening a WebSocket (instead of send; thread safe).
+     * Refused - an empty handle, and no event ever runs - when the request was not an upgrade
+     * request (send() still works then), when something was already sent, or when the server is
+     * stopping. Otherwise the handle is usable at once: what is sent before the handshake
+     * finishes is written after it. Called from inside the handler, no event runs before the
+     * handler returns; called later from another thread, events may already run when it returns.
+     */
+    WebSocket upgrade(WebSocketOptions options, WebSocketEvents events) const;
 
 private:
     std::shared_ptr<State> state_;
@@ -93,6 +111,8 @@ struct ServerOptions {
     ServerLimits limits{};
     /** I/O threads (run() uses the caller's thread as one of them). */
     unsigned threads = 1;
+    /** An IPv6 address accepts IPv6 only (so "0.0.0.0" and "::" can share a port on every platform). */
+    bool ipv6_only = false;
 };
 
 class ServerError : public std::runtime_error {
@@ -107,8 +127,14 @@ public:
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;
 
-    /** Binds and listens; returns the bound port. Throws ServerError (bad host, port in use). */
+    /** Binds and listens on the options' host and port; returns the bound port. Throws ServerError (bad host, port in use). */
     std::uint16_t listen();
+    /**
+     * One more address served by the same handler, limits (max_connections counts all of them
+     * together) and threads; returns the bound port. Also works while the server runs, but
+     * never call listen from two threads at once.
+     */
+    std::uint16_t listen(const std::string& host, std::uint16_t port);
     /** SIGINT / SIGTERM stop the server (call before run() / start()). */
     void stop_on_signals();
     /** Serves on the calling thread (plus threads - 1 more) until stop(). listen() first. */
@@ -119,7 +145,9 @@ public:
     void stop();
     /** Waits for start()ed threads to end (after stop()). */
     void wait();
+    /** The port of the first address listened on (0 before that). */
     [[nodiscard]] std::uint16_t port() const noexcept;
+    /** Connections open now, HTTP and WebSocket together. */
     [[nodiscard]] std::size_t open_connections() const noexcept;
 
     struct Impl;

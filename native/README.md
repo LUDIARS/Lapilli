@@ -16,7 +16,7 @@ Dependencies: C++23, OS APIs, Boost 1.87.0 headers, nlohmann_json 3.11.3, OpenSS
 | `Lapilli::core` | `budget json text js_math process lines fs cli ordered url` | Lorica, nlohmann_json |
 | `Lapilli::crypto` | `crypto` | OpenSSL |
 | `Lapilli::one_shot` | `one_shot` | core |
-| `Lapilli::net` | `http/server http/client http/tls http/address_policy` | core, crypto, Boost, OpenSSL |
+| `Lapilli::net` | `http/server http/websocket http/client http/tls http/address_policy` | core, crypto, Boost, OpenSSL |
 | `Lapilli::test_main` | `test/check.hpp` | — |
 
 Options: `LAPILLI_NATIVE_CRYPTO`, `LAPILLI_NATIVE_ONE_SHOT`, `LAPILLI_NATIVE_NET` (default ON),

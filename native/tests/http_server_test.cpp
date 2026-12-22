@@ -2,7 +2,7 @@
 // routing, HEAD, keep-alive and its cap, body at the limit / one over / huge Content-Length,
 // oversized header (431), broken request (400), connections over the cap (closed), asynchronous
 // answers from another thread, handler timeout (503), a dropped responder or a throwing handler
-// (500), and resolve_port.
+// (500), a response that closes the connection, a second listening address, and resolve_port.
 #include "lapilli/http/server.hpp"
 #include "lapilli/test/check.hpp"
 
@@ -218,6 +218,26 @@ LAPILLI_TEST("run() blocks until stop(); listen errors are reported; a responder
     bad.host = "not-an-ip";
     Server third(bad, synchronous(health));
     LAPILLI_CHECK_THROWS_AS(third.listen(), ServerError);
+}
+
+LAPILLI_TEST("a response marked close ends a keep-alive connection; a second address shares the handler and the connection cap") {
+    auto running = start(synchronous([](const ServerRequest& request) {
+        ServerResponse response = ServerResponse::text(200, "bye");
+        response.close = request.path == "/close";
+        return response;
+    }));
+    // No `Connection: close` in the request: the read below ends only because the server closes.
+    const auto closed = talk(running.port, "GET /close HTTP/1.1\r\nHost: x\r\n\r\n");
+    LAPILLI_CHECK(starts(closed, "HTTP/1.1 200"));
+    LAPILLI_CHECK(closed.find("Connection: close") != std::string::npos);
+
+    const std::uint16_t second = running.server->listen("127.0.0.1", 0);
+    LAPILLI_CHECK(second != 0);
+    LAPILLI_CHECK(second != running.port);
+    LAPILLI_CHECK_EQ(running.server->port(), running.port);
+    const auto other = talk(second, "GET /close HTTP/1.1\r\nHost: x\r\n\r\n");
+    LAPILLI_CHECK(starts(other, "HTTP/1.1 200"));
+    LAPILLI_CHECK_THROWS_AS(running.server->listen("not-an-ip", 0), ServerError);
 }
 
 LAPILLI_TEST("resolve_port: default, valid range, and the message naming the variable") {

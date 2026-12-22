@@ -1,8 +1,11 @@
 #include "lapilli/http/server.hpp"
 
+#include "websocket_channel.hpp"
+
 #include <boost/asio.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
+#include <boost/beast/websocket/rfc6455.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -53,10 +56,14 @@ using server_detail::Shared;
 struct Responder::State {
     std::shared_ptr<Session> session;
     std::atomic<bool> sent{false};
-    explicit State(std::shared_ptr<Session> owner) : session(std::move(owner)) {}
+    /** The request was a WebSocket upgrade request. */
+    bool upgradable = false;
+    State(std::shared_ptr<Session> owner, bool upgrade_request) : session(std::move(owner)), upgradable(upgrade_request) {}
     ~State();
     /** Delivers `response` to the session unless something was already sent. */
     bool deliver(ServerResponse response);
+    /** Hands the connection to a new WebSocket channel unless something was already sent. */
+    WebSocket upgrade(WebSocketOptions options, WebSocketEvents events);
 };
 
 namespace server_detail {
@@ -66,15 +73,19 @@ struct Shared {
     Handler handler;
     std::atomic<std::size_t> open{0};
     std::atomic<bool> stopping{false};
+    /** Guards `sessions` and `channels`. */
     std::mutex sessions_mutex;
     std::vector<std::weak_ptr<Session>> sessions;
+    /** WebSocket connections (a session that was upgraded moves here). */
+    std::vector<std::weak_ptr<WebSocket::Channel>> channels;
 };
 } // namespace server_detail
 
 struct Server::Impl {
     std::shared_ptr<Shared> shared;
     std::shared_ptr<asio::io_context> io;
-    tcp::acceptor acceptor;
+    /** One per address listened on; only listen() and ~Server touch the list (accepting holds the acceptor itself). */
+    std::vector<std::unique_ptr<tcp::acceptor>> acceptors;
     std::optional<asio::signal_set> signals;
     std::uint16_t bound = 0;
     std::vector<std::thread> threads;
@@ -82,12 +93,13 @@ struct Server::Impl {
 
     Impl(ServerOptions options, Handler handler)
         : shared(std::make_shared<Shared>()),
-          io(std::make_shared<asio::io_context>(static_cast<int>(std::max(1u, options.threads)))),
-          acceptor(*io) {
+          io(std::make_shared<asio::io_context>(static_cast<int>(std::max(1u, options.threads)))) {
         shared->options = std::move(options);
         shared->handler = std::move(handler);
     }
-    void accept();
+    /** Binds one more address and starts accepting on it; returns the bound port. */
+    std::uint16_t bind(const std::string& host, std::uint16_t port);
+    void accept(tcp::acceptor& acceptor);
     void halt();
 };
 
@@ -104,7 +116,10 @@ public:
             remote_port_ = remote.port();
         }
     }
-    ~Session() { server_->open.fetch_sub(1); }
+    ~Session() {
+        // After an upgrade the channel holds the connection and gives the count back itself.
+        if (!handed_over_) server_->open.fetch_sub(1);
+    }
 
     void start() {
         asio::dispatch(stream_.get_executor(), [self = shared_from_this()] { self->read(); });
@@ -117,8 +132,16 @@ public:
     /** Called on any thread: hands the response to the session's strand. */
     void post_response(ServerResponse response) {
         asio::post(stream_.get_executor(), [self = shared_from_this(), response = std::move(response)]() mutable {
-            self->write(std::move(response), self->keep_alive_);
+            const bool keep_alive = self->keep_alive_ && !response.close;
+            self->write(std::move(response), keep_alive);
         });
+    }
+
+    /** Called on any thread: a channel that will take this connection over on the session's strand. */
+    std::shared_ptr<WebSocket::Channel> post_upgrade(WebSocketOptions options, WebSocketEvents events) {
+        auto channel = make_channel(stream_.get_executor(), io_, std::move(options), std::move(events));
+        asio::post(stream_.get_executor(), [self = shared_from_this(), channel] { self->hand_over(channel); });
+        return channel;
     }
 
 private:
@@ -126,6 +149,7 @@ private:
 
     void read() {
         if (server_->stopping) return close();
+        upgrade_request_.reset();
         parser_.emplace();
         parser_->header_limit(static_cast<std::uint32_t>(std::min<std::size_t>(limits().header_bytes, 0xFFFFFFFFu)));
         parser_->body_limit(static_cast<std::uint64_t>(limits().body_bytes));
@@ -155,6 +179,9 @@ private:
         keep_alive_ = message.keep_alive() && served_ < limits().requests_per_connection && !server_->stopping;
         head_ = message.method() == bhttp::verb::head;
         stream_.expires_never();
+        const bool upgrade = beast::websocket::is_upgrade(message);
+        // Kept as received: the WebSocket handshake answers from these headers.
+        if (upgrade) upgrade_request_.emplace(message);
 
         ServerRequest request;
         request.method = std::string(message.method_string());
@@ -168,8 +195,9 @@ private:
         request.remote_port = remote_port_;
         request.version = static_cast<int>(message.version());
         request.keep_alive = message.keep_alive();
+        request.upgrade = upgrade;
 
-        auto state = std::make_shared<Responder::State>(shared_from_this());
+        auto state = std::make_shared<Responder::State>(shared_from_this(), upgrade);
         state_ = state;
         if (limits().handler_timeout.count() > 0) {
             timer_.emplace(stream_.get_executor());
@@ -209,9 +237,32 @@ private:
     }
 
     void close() {
+        if (handed_over_) return; // the channel owns the connection now
         beast::error_code ignored;
         stream_.socket().shutdown(tcp::socket::shutdown_both, ignored);
         stream_.close();
+    }
+
+    /** On the strand: the channel takes the connection, or ends unopened when it no longer can. */
+    void hand_over(const std::shared_ptr<WebSocket::Channel>& channel) {
+        if (timer_) timer_->cancel();
+        // Bytes after the request mean the peer sent frames before the handshake was answered:
+        // they cannot be given to the channel, so the connection is dropped rather than misread.
+        if (server_->stopping || !upgrade_request_ || buffer_.size() != 0 || !stream_.socket().is_open()) {
+            close();
+            drop_channel(channel);
+            return;
+        }
+        {
+            std::lock_guard lock(server_->sessions_mutex);
+            auto& list = server_->channels;
+            list.erase(std::remove_if(list.begin(), list.end(), [](const std::weak_ptr<WebSocket::Channel>& w) { return w.expired(); }), list.end());
+            list.push_back(channel);
+        }
+        handed_over_ = true;
+        UpgradeRequest request = std::move(*upgrade_request_);
+        upgrade_request_.reset();
+        open_channel(channel, std::move(stream_), std::move(request), [server = server_] { server->open.fetch_sub(1); });
     }
 
     // The io_context outlives the socket even when a Responder keeps the session past the server.
@@ -219,6 +270,7 @@ private:
     beast::tcp_stream stream_;
     beast::flat_buffer buffer_{8 * 1024};
     std::optional<bhttp::request_parser<bhttp::string_body>> parser_;
+    std::optional<UpgradeRequest> upgrade_request_;
     std::shared_ptr<Shared> server_;
     std::optional<asio::steady_timer> timer_;
     std::weak_ptr<Responder::State> state_;
@@ -227,6 +279,7 @@ private:
     std::size_t served_ = 0;
     bool keep_alive_ = false;
     bool head_ = false;
+    bool handed_over_ = false;
 };
 
 } // namespace server_detail
@@ -243,11 +296,21 @@ bool Responder::State::deliver(ServerResponse response) {
     return true;
 }
 
+WebSocket Responder::State::upgrade(WebSocketOptions options, WebSocketEvents events) {
+    if (!upgradable || session->stopping()) return WebSocket();
+    if (sent.exchange(true)) return WebSocket();
+    return WebSocket(session->post_upgrade(std::move(options), std::move(events)));
+}
+
 bool Responder::send(ServerResponse response) const { return state_ && state_->deliver(std::move(response)); }
 bool Responder::sent() const { return !state_ || state_->sent.load(); }
+WebSocket Responder::upgrade(WebSocketOptions options, WebSocketEvents events) const {
+    if (!state_) return WebSocket();
+    return state_->upgrade(std::move(options), std::move(events));
+}
 
-void Server::Impl::accept() {
-    acceptor.async_accept(asio::make_strand(*io), [this](beast::error_code error, tcp::socket socket) {
+void Server::Impl::accept(tcp::acceptor& acceptor) {
+    acceptor.async_accept(asio::make_strand(*io), [this, &acceptor](beast::error_code error, tcp::socket socket) {
         if (error == asio::error::operation_aborted || shared->stopping) return;
         if (!error) {
             // Over the cap the connection is closed at once, nothing read (reject).
@@ -266,7 +329,7 @@ void Server::Impl::accept() {
                 session->start();
             }
         }
-        accept();
+        accept(acceptor);
     });
 }
 
@@ -286,7 +349,7 @@ Server::~Server() {
     // No I/O thread runs now: close everything and let the aborted operations finish, so no
     // handler is left holding a session (or this server) when the members are destroyed.
     beast::error_code ignored;
-    impl_->acceptor.close(ignored);
+    for (auto& acceptor : impl_->acceptors) acceptor->close(ignored);
     if (impl_->signals) impl_->signals->cancel(ignored);
     std::vector<std::shared_ptr<Session>> live;
     {
@@ -297,30 +360,46 @@ Server::~Server() {
     }
     for (auto& session : live) session->abort();
     live.clear();
+    std::vector<std::shared_ptr<WebSocket::Channel>> channels;
+    {
+        std::lock_guard lock(impl_->shared->sessions_mutex);
+        for (auto& weak : impl_->shared->channels)
+            if (auto channel = weak.lock()) channels.push_back(std::move(channel));
+        impl_->shared->channels.clear();
+    }
+    // Queued on each channel's strand; the run below closes them and delivers their on_close.
+    for (auto& channel : channels) server_detail::abort_channel(channel);
+    channels.clear();
     impl_->io->restart();
     impl_->io->run();
 }
 
-std::uint16_t Server::listen() {
-    const auto& options = impl_->shared->options;
+std::uint16_t Server::Impl::bind(const std::string& host, std::uint16_t port) {
     beast::error_code error;
-    const auto address = asio::ip::make_address(options.host, error);
-    if (error) throw ServerError("invalid host " + options.host);
-    const tcp::endpoint endpoint(address, options.port);
-    auto& acceptor = impl_->acceptor;
-    acceptor.open(endpoint.protocol(), error);
-    if (!error) acceptor.set_option(asio::socket_base::reuse_address(true), error);
-    if (!error) acceptor.bind(endpoint, error);
-    if (!error) acceptor.listen(asio::socket_base::max_listen_connections, error);
+    const auto address = asio::ip::make_address(host, error);
+    if (error) throw ServerError("invalid host " + host);
+    const tcp::endpoint endpoint(address, port);
+    auto acceptor = std::make_unique<tcp::acceptor>(*io);
+    acceptor->open(endpoint.protocol(), error);
+    if (!error) acceptor->set_option(asio::socket_base::reuse_address(true), error);
+    if (!error && address.is_v6() && shared->options.ipv6_only) acceptor->set_option(asio::ip::v6_only(true), error);
+    if (!error) acceptor->bind(endpoint, error);
+    if (!error) acceptor->listen(asio::socket_base::max_listen_connections, error);
     if (error) {
         beast::error_code ignored;
-        acceptor.close(ignored);
-        throw ServerError("cannot listen on " + options.host + ":" + std::to_string(options.port) + ": " + error.message());
+        acceptor->close(ignored);
+        throw ServerError("cannot listen on " + host + ":" + std::to_string(port) + ": " + error.message());
     }
-    impl_->bound = acceptor.local_endpoint().port();
-    impl_->accept();
-    return impl_->bound;
+    const std::uint16_t listening = acceptor->local_endpoint().port();
+    if (acceptors.empty()) bound = listening;
+    acceptors.push_back(std::move(acceptor));
+    accept(*acceptors.back());
+    return listening;
 }
+
+std::uint16_t Server::listen() { return impl_->bind(impl_->shared->options.host, impl_->shared->options.port); }
+
+std::uint16_t Server::listen(const std::string& host, std::uint16_t port) { return impl_->bind(host, port); }
 
 void Server::stop_on_signals() {
     impl_->signals.emplace(*impl_->io, SIGINT, SIGTERM);
@@ -330,7 +409,7 @@ void Server::stop_on_signals() {
 }
 
 void Server::run() {
-    if (!impl_->acceptor.is_open()) throw ServerError("listen() first");
+    if (impl_->acceptors.empty()) throw ServerError("listen() first");
     std::vector<std::thread> extra;
     const auto io = impl_->io;
     for (unsigned i = 1; i < std::max(1u, impl_->shared->options.threads); ++i) extra.emplace_back([io] { io->run(); });
@@ -339,7 +418,7 @@ void Server::run() {
 }
 
 void Server::start() {
-    if (!impl_->acceptor.is_open()) throw ServerError("listen() first");
+    if (impl_->acceptors.empty()) throw ServerError("listen() first");
     std::lock_guard lock(impl_->threads_mutex);
     const auto io = impl_->io;
     for (unsigned i = 0; i < std::max(1u, impl_->shared->options.threads); ++i) impl_->threads.emplace_back([io] { io->run(); });

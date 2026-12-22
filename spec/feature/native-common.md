@@ -88,13 +88,28 @@ Codex の CLI 固有 ID を許可)、`detect_provider`、`resolve_executable(nam
 
 ### `Lapilli::net` (`lapilli/http/*.hpp`, `lapilli::http`)
 
-- `Server` (Beast): `listen()` が実際の待受ポートを返す (既定 127.0.0.1)。`run()` / `start()` /
+- `Server` (Beast): `listen()` が実際の待受ポートを返す (既定 127.0.0.1)。`listen(host, port)` で同じサーバに待受アドレスを足せる
+  (ハンドラ・上限・スレッドを共有し、`max_connections` は合計で数える)。`ServerOptions::ipv6_only` で IPv6 のアドレスを IPv6 専用にする。
+  `ServerResponse::close` を立てた応答は送ったあと接続を閉じる。`run()` / `start()` /
   `stop()` / `wait()` / `stop_on_signals()` (SIGINT/SIGTERM)。ハンドラは `(ServerRequest&&, Responder)` で
   非同期に応答可能 (`Responder::send` はどのスレッドからでも 1 回、以後 false)。`synchronous()` で同期関数を包む。
   `ServerLimits`: `header_bytes` (超過 431), `body_bytes` (超過 413、巨大 Content-Length も即 413),
   `max_connections` (超過分は読まずに閉じる), `read_timeout`, `write_timeout`, `handler_timeout`
   (超過 503), `requests_per_connection`。壊れた要求 400、ハンドラ例外 / 応答せずに Responder 破棄は 500。
   HEAD は Content-Length を保ってボディなし。
+- WebSocket (`lapilli/http/websocket.hpp`): upgrade 要求は `ServerRequest::upgrade` が true。ハンドラは
+  `Responder::send` で通常の応答を返すか、`Responder::upgrade(WebSocketOptions, WebSocketEvents)` で接続を開く
+  (upgrade 要求でない・応答済み・停止中は空のハンドルを返し、イベントは 1 つも呼ばれない)。公開ヘッダーに Boost の型は出ない。
+  `WebSocketEvents`: `on_open` / `on_message(std::string&&)` (text / binary を区別しない) / `on_close`。
+  I/O スレッドで接続ごとに 1 つずつ順に呼ばれる (長い処理は別スレッドへ渡す)。例外を投げたら接続を落とす。
+  `on_close` は握手に失敗したときも含めて必ず 1 回、最後に呼ばれる。
+  `WebSocket` (ハンドル、接続を延命しない): `send` (どのスレッドからでも、並べた順に書く。終了後と `close` 後は false)、
+  `close(code, reason)` (並んだ分を書いてから close frame。code は 1000..4999 以外なら 1000、reason は 123 バイトまで)、
+  `abort` (close frame なしで切る)。
+  `WebSocketLimits`: `max_message_bytes` (超過は 1009 で閉じる), `max_queued_bytes` (送信待ちの合計。超過した `send` は
+  false を返し接続を落とす), `handshake_timeout`, `idle_timeout` (相手から何も届かない時間。0 で無制限)。
+  開いた接続は終わるまで `max_connections` に数える。握手の応答より前にフレームを送ってきた相手は落とす。
+  `Server` を破棄すると開いている接続を切り、`on_close` を届けてから戻る。
 - `resolve_port(env_value, default, var_name)`: Ingenium の文言 `"<VAR> must be an integer between 1 and 65535 (got '<value>')"` を変数名だけ差し替えて再現。
 - `fetch(ClientRequest)` (同期) / `try_fetch`: `FetchError{kind}` (`invalid_url`, `unsupported_scheme`,
   `credentials`, `blocked_address`, `dns`, `connect`, `tls`, `timeout`, `cancelled`, `too_large`,

@@ -42,6 +42,34 @@
       "includes": ["native/include"],
       "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
       "packages": ["odeum-json-3-11-3", "lr-8ca65b83061d"]
+    },
+    {
+      "file": "native/src/net/server.cpp",
+      "standard": "c++23",
+      "includes": ["native/include"],
+      "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
+      "packages": ["odeum-json-3-11-3", "lr-8ca65b83061d", "odeum-boost-1-87-0", "odeum-openssl-3"]
+    },
+    {
+      "file": "native/src/net/websocket.cpp",
+      "standard": "c++23",
+      "includes": ["native/include"],
+      "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
+      "packages": ["odeum-json-3-11-3", "lr-8ca65b83061d", "odeum-boost-1-87-0", "odeum-openssl-3"]
+    },
+    {
+      "file": "native/tests/websocket_test.cpp",
+      "standard": "c++23",
+      "includes": ["native/include"],
+      "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
+      "packages": ["odeum-json-3-11-3", "lr-8ca65b83061d", "odeum-boost-1-87-0", "odeum-openssl-3"]
+    },
+    {
+      "file": "native/tests/http_server_test.cpp",
+      "standard": "c++23",
+      "includes": ["native/include"],
+      "defines": ["WIN32_LEAN_AND_MEAN", "NOMINMAX", "_WIN32_WINNT=0x0A00"],
+      "packages": ["odeum-json-3-11-3", "lr-8ca65b83061d", "odeum-boost-1-87-0", "odeum-openssl-3"]
     }
   ]
 }

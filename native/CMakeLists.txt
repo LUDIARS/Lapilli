@@ -5,7 +5,7 @@
 #   Lapilli::core      json, text, js_math, process, lines, fs, cli, ordered, url, budget
 #   Lapilli::crypto    sha256 / HMAC / random / base64 / hex over OpenSSL 3     (LAPILLI_NATIVE_CRYPTO)
 #   Lapilli::one_shot  the claude -p / codex exec launch boundary                (LAPILLI_NATIVE_ONE_SHOT)
-#   Lapilli::net       HTTP server / client (Beast), TLS (OpenSSL), SSRF policy  (LAPILLI_NATIVE_NET)
+#   Lapilli::net       HTTP server (+ WebSocket) / client (Beast), TLS (OpenSSL), SSRF policy  (LAPILLI_NATIVE_NET)
 #   Lapilli::test_main the registry test runner's main() for lapilli/test/check.hpp
 cmake_minimum_required(VERSION 3.24)
 project(LapilliNative VERSION 0.1.0 LANGUAGES CXX)
@@ -75,7 +75,8 @@ endif()
 
 if(LAPILLI_NATIVE_NET)
   add_library(lapilli_net STATIC
-    src/net/common.cpp src/net/tls.cpp src/net/address_policy.cpp src/net/server.cpp src/net/client.cpp src/net/resolve_port.cpp)
+    src/net/common.cpp src/net/tls.cpp src/net/address_policy.cpp src/net/server.cpp src/net/websocket.cpp src/net/client.cpp
+    src/net/resolve_port.cpp)
   add_library(Lapilli::net ALIAS lapilli_net)
   target_link_libraries(lapilli_net PUBLIC lapilli_core lapilli_crypto OpenSSL::SSL OpenSSL::Crypto PRIVATE lapilli_boost)
   if(WIN32)
@@ -117,6 +118,7 @@ if(LAPILLI_NATIVE_TESTS)
   endif()
   if(LAPILLI_NATIVE_NET)
     lapilli_add_test(http_server lapilli_net lapilli_boost)
+    lapilli_add_test(websocket lapilli_net lapilli_boost)
     lapilli_add_test(http_client lapilli_net lapilli_boost)
   endif()
 endif()
