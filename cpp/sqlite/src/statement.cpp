@@ -155,6 +155,17 @@ bool Statement::column_is_null(int index) const {
 	return sqlite3_column_type(impl_->stmt, index) == SQLITE_NULL;
 }
 
+ColumnType Statement::column_type(int index) const {
+	readable(impl_, index);
+	switch (sqlite3_column_type(impl_->stmt, index)) {
+	case SQLITE_INTEGER: return ColumnType::integer;
+	case SQLITE_FLOAT: return ColumnType::real;
+	case SQLITE_TEXT: return ColumnType::text;
+	case SQLITE_BLOB: return ColumnType::blob;
+	default: return ColumnType::null;
+	}
+}
+
 std::int64_t Statement::column_int64(int index) const {
 	readable(impl_, index);
 	return static_cast<std::int64_t>(sqlite3_column_int64(impl_->stmt, index));

@@ -61,6 +61,9 @@ struct OpenOptions {
 	bool foreign_keys = true;
 };
 
+//列の値の型 (SQLite の格納クラス)。列の宣言ではなく、その行の値が持つ型
+enum class ColumnType { integer, real, text, blob, null };
+
 enum class TransactionMode { deferred, immediate, exclusive };
 
 //run() の結果
@@ -148,6 +151,7 @@ public:
 	int column_count() const;
 	std::string column_name(int index) const;
 	bool column_is_null(int index) const;
+	ColumnType column_type(int index) const;	//ほかの型として読む前に呼ぶ (読むと SQLite が値を変換することがある)
 	std::int64_t column_int64(int index) const;
 	double column_double(int index) const;
 	std::string column_text(int index) const;	//UTF-8。途中の NUL も含めて返す
