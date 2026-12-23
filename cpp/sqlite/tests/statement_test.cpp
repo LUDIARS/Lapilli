@@ -41,6 +41,12 @@ TEST(round_trip_types, "bind / column: int64・double・UTF-8 text・blob (途�
 	CHECK(sel.step());
 	CHECK_EQ(sel.column_count(), 5);
 	CHECK_EQ(sel.column_name(0), "i");
+	CHECK(sel.column_type(0) == ColumnType::integer);
+	CHECK(sel.column_type(1) == ColumnType::real);
+	CHECK(sel.column_type(2) == ColumnType::text);
+	CHECK(sel.column_type(3) == ColumnType::blob);
+	CHECK(sel.column_type(4) == ColumnType::null);
+	CHECK_THROWS(sel.column_type(5));
 	CHECK_EQ(sel.column_int64(0), std::numeric_limits<std::int64_t>::min());
 	CHECK_EQ(sel.column_double(1), 3.25);
 	CHECK_EQ(sel.column_text(2), utf8);

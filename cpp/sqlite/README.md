@@ -50,7 +50,7 @@ recent.for_each([&](const Statement& row) {
 - `Statement` — `bind(index, v)` (1 始まり。整数・浮動小数・文字列・`BlobView`・
   `std::vector<std::uint8_t>`・`nullptr`・`std::nullopt`・`std::optional<T>`)、
   `bind_int64/double/text/blob/null`、`bind_all(args...)`、`step()`、`reset()`、
-  `column_count/column_name/column_is_null/column_int64/column_double/column_text/column_blob/column_optional<T>` (0 始まり)、
+  `column_count/column_name/column_is_null/column_type/column_int64/column_double/column_text/column_blob/column_optional<T>` (0 始まり)、
   `run()`、`first(read)`、`for_each(fn)`
 - `Transaction(db, mode = immediate)` — `commit()` / `rollback()`、破棄で ROLLBACK
 - `Error` — `code()` (一次コード) / `extended_code()`。`lapilli::sqlite::code::busy` などの定数あり
