@@ -4,5 +4,5 @@
   "presetRules": [],
   "templateRules": [],
   "specRefs": ["spec/feature/native-common.md"],
-  "membership": [{ "pathPattern": "(^|/)native/(?:.*/)?[^/]+$" }]
+  "membership": [{ "pathPattern": "(^|/)native/(?!(?:include/lapilli|src|tests|fuzz)/service/|cmake/LapilliPortus\\.cmake$)(?:.*/)?[^/]+$" }]
 }

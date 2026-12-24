@@ -7,7 +7,8 @@ crypto, `node:util` parseArgs, a WHATWG URL subset, a Beast HTTP server and clie
 (limits, error kinds, per-repo wrappers) is in `spec/feature/native-common.md`.
 
 Dependencies: C++23, OS APIs, Boost 1.87.0 headers, nlohmann_json 3.11.3, OpenSSL 3, Lorica
-`8ca65b8` — nothing else.
+`8ca65b8` — nothing else. `Lapilli::service` alone also needs Portus (LUDIARS), pinned in
+`cmake/LapilliPortus.cmake`.
 
 ## Targets
 
@@ -17,10 +18,13 @@ Dependencies: C++23, OS APIs, Boost 1.87.0 headers, nlohmann_json 3.11.3, OpenSS
 | `Lapilli::crypto` | `crypto` | OpenSSL |
 | `Lapilli::one_shot` | `one_shot` | core |
 | `Lapilli::net` | `http/server http/websocket http/client http/tls http/address_policy` | core, crypto, Boost, OpenSSL |
+| `Lapilli::service` | `service/server service/client service/setup service/limits` | crypto, Boost, OpenSSL, Portus (`LAPILLI_NATIVE_SERVICE=ON`) |
 | `Lapilli::test_main` | `test/check.hpp` | — |
 
 Options: `LAPILLI_NATIVE_CRYPTO`, `LAPILLI_NATIVE_ONE_SHOT`, `LAPILLI_NATIVE_NET` (default ON),
-`LAPILLI_NATIVE_TESTS` (default ON only when this directory is the top-level project).
+`LAPILLI_NATIVE_TESTS` (default ON only when this directory is the top-level project),
+`LAPILLI_NATIVE_SERVICE` (default OFF: it is the only part that needs Portus) and `LAPILLI_NATIVE_FUZZERS`
+(default OFF, Clang only). Service-to-service connections: `spec/feature/service-connection.md`.
 
 ## Build and test
 
