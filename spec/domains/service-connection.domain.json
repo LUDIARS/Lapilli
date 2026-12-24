@@ -1,0 +1,11 @@
+{
+  "name": "service-connection",
+  "description": "サービス間の接続の Boost 側 (native の Lapilli::service)。TLS 1.3 の相互認証・フレームの送受信・上限・接続の寿命・要求の受付と push の送り出し・発信側の対応付け。フレームと CBOR とチェーンの決まりは Portus の核を使う。",
+  "presetRules": [],
+  "templateRules": [],
+  "specRefs": ["spec/feature/service-connection.md"],
+  "membership": [
+    { "pathPattern": "(^|/)native/(?:include/lapilli|src|tests|fuzz)/service/(?:.*/)?[^/]+$" },
+    { "pathPattern": "(^|/)native/cmake/LapilliPortus\\.cmake$" }
+  ]
+}

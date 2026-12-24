@@ -1,0 +1,73 @@
+# サービス間の接続 (native の Lapilli::service) のビルドとテスト。Linux は clang でサニタイザ付き、Windows は MSVC で回す。
+# 依存の Boost・nlohmann_json・Lorica・Portus は CMake が固定した版を取得し、OpenSSL はランナーのものを使う。
+name: native-service
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'native/CMakeLists.txt'
+      - 'native/cmake/**'
+      - 'native/include/lapilli/service/**'
+      - 'native/src/service/**'
+      - 'native/tests/service/**'
+      - 'native/fuzz/**'
+      - '.github/workflows/native-service.yml'
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+env:
+  TARGETS: >-
+    lapilli_test_service_tls lapilli_test_service_server lapilli_test_service_client
+    lapilli_fuzz_corpus_service_server lapilli_fuzz_corpus_service_client
+
+jobs:
+  linux:
+    name: linux (clang, ${{ matrix.config.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - { name: asan-ubsan, flags: "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" }
+          - { name: tsan, flags: "-fsanitize=thread -fno-omit-frame-pointer" }
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libssl-dev
+      # ランナーの既定 (アドレス空間の乱数化が強い) だと TSan が起動時に落ちる
+      - name: Lower ASLR entropy for TSan
+        if: matrix.config.name == 'tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Configure
+        run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG=-g1 "-DCMAKE_CXX_FLAGS=${{ matrix.config.flags }}" -DLAPILLI_NATIVE_SERVICE=ON
+      - name: Build
+        run: cmake --build build --target $TARGETS
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_stack_use_after_return=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build -R service --output-on-failure --no-tests=error
+
+  windows:
+    name: windows (msvc)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S native -B build -DLAPILLI_NATIVE_SERVICE=ON
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel --target $TARGETS
+      - name: Test
+        run: ctest --test-dir build -C Release -R service --output-on-failure --no-tests=error

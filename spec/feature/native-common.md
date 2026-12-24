@@ -27,7 +27,8 @@ C++23 標準ライブラリ / OS API / Boost 1.87.0 のヘッダ (Asio・Beast�
 SHA256 `40efbb1f…0d42`、ヘッダのみ = SOURCE_SUBDIR に存在しないディレクトリを指定) /
 nlohmann_json 3.11.3 (`json.tar.xz` SHA256 `d6c65aca…757d`) / OpenSSL 3 (`find_package`) /
 Lorica commit `8ca65b83061d828f2b4cb044c50e0ba20214e64e` (`Lorica::boundary`, `lorica_harden_target`)。
-これ以外は追加しない。
+これ以外は追加しない。例外は `Lapilli::service` ([service-connection](service-connection.md)) だけで、LUDIARS の Portus を使う。
+既定では切ってあり、切ってある間は Portus を取得しない。
 
 ## 不変条件
 
