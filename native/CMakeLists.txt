@@ -96,7 +96,8 @@ endif()
 if(LAPILLI_NATIVE_SERVICE)
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LapilliPortus.cmake")
   add_library(lapilli_service STATIC
-    src/service/setup.cpp src/service/tls_context.cpp src/service/link.cpp src/service/server.cpp src/service/client.cpp)
+    src/service/setup.cpp src/service/tls_context.cpp src/service/link.cpp src/service/server.cpp src/service/client.cpp
+    src/service/ticker.cpp src/service/chain_service.cpp src/service/chain_client.cpp)
   add_library(Lapilli::service ALIAS lapilli_service)
   target_include_directories(lapilli_service PUBLIC "${LAPILLI_INCLUDE_DIR}")
   target_link_libraries(lapilli_service
@@ -141,7 +142,7 @@ if(LAPILLI_NATIVE_TESTS)
     lapilli_add_test(http_client lapilli_net lapilli_boost)
   endif()
   if(LAPILLI_NATIVE_SERVICE)
-    foreach(name IN ITEMS tls server client)
+    foreach(name IN ITEMS tls server client chain)
       add_executable(lapilli_test_service_${name} tests/service/${name}_test.cpp)
       target_link_libraries(lapilli_test_service_${name} PRIVATE lapilli_test_main lapilli_service OpenSSL::SSL OpenSSL::Crypto)
       lapilli_configure_target(lapilli_test_service_${name})

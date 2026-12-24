@@ -11,12 +11,14 @@ AIFormat の [`protocol/service-transport.md`](https://github.com/LUDIARS/AIForm
 |---|---|
 | `lapilli/service/server.hpp` | `Server`。要求の受付、判定の順、応答、`pending` の続きの push |
 | `lapilli/service/client.hpp` | `Client`。1 つの相手への張ったままの接続と、応答と push の対応付け |
+| `lapilli/service/chain_service.hpp` | `ChainService`。呼ばれた側のチェーン。規定時間での `pending`、push、`ReadChain`、`CancelChain`、保存 |
+| `lapilli/service/chain_client.hpp` | `ChainClient`。呼ぶ側のチェーン。切断の後の `ReadChain`、出し直し、取消 |
 | `lapilli/service/setup.hpp` | 自分の証明書と鍵、相手の確かめ方 (`PeerCheck`)、始められない理由 |
 | `lapilli/service/limits.hpp` | 接続 1 本の上限と時間 |
 
 - フレームの分割と組み立て、CBOR、チェーンのメッセージは **Portus の核** (`portus/service_frame.hpp`、`portus/cbor.hpp`) を使う。同じ決まりを二つ持たないため、ここへ写さない。版は `native/cmake/LapilliPortus.cmake` で固定する。
 - 既に `portus::portus` を持つ利用側では、それを使う。
-- チェーンの木・受付台帳・`ReadChain` は、この部品には無い。`Reply` と `Events` の上に載せる。
+- チェーンの木・受付台帳・確かめ直しの決まりは Portus の `ChainHost` と `ChainCall` が持つ。`ChainService` と `ChainClient` は、それに時計・排他・送り出し・保存の順だけを足し、`Reply` と `Events` の上に載せる。
 - Portus の接続 (Boost を使わないリポ) は、Portus が持つ。
 
 ## 相手と資格の確かめ方は、外から渡す
@@ -53,6 +55,7 @@ AIFormat の [`protocol/service-transport.md`](https://github.com/LUDIARS/AIForm
 - S-1 仕様の「受け入れケース」のうち、TLS・ALPN・early data・フレームの違反・`TRANSPORT_MALFORMED`・判定の順・要求ごとの検証・`requestId` の重なり・push の向きと打ち切り・`ping` のものを満たす (`tests/service/tls_test.cpp`、`server_test.cpp`、`client_test.cpp`)
 - S-2 切断、応答の遅れ、待っていない push、契約に合わない応答で、`Events` の終わりがちょうど一度だけ届く
 - S-3 任意のバイト列を送る相手がいても、落ちず、壊れたフレームを返さず、ほかの接続を巻き込まない (`fuzz/service/`)
+- S-5 チェーンの受け側と呼ぶ側をつないで、規定時間・push・切断の後の読み直し・競合・取消・分割・失効・保存と復元・期限が仕様どおりに進む (`tests/service/chain_test.cpp`)
 - S-4 資格情報、`params`、ハンドラの例外の文を記録に出さない
 
 コーパスは CTest の `fuzz_corpus_service_*` が、どの環境でも全件流す。libFuzzer で回すときは clang で `-DLAPILLI_NATIVE_SERVICE=ON -DLAPILLI_NATIVE_FUZZERS=ON "-DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link,address,undefined"` を付け、`lapilli_fuzz_service_server` などを実行する。

@@ -203,6 +203,8 @@ LAPILLI_TEST("a pending answer is followed by its pushes, and its requestId stay
     const auto held = handed.get_future().get();
     peer->send(Kind::request, 8, request_body(kEcho));
     while (const auto frame = peer->receive()) LAPILLI_CHECK(frame->kind == Kind::push);
+    // 相手が切断を見るのは、server が要求を閉じるより早いことがある
+    for (int wait = 0; held.open() && wait < 5000; ++wait) std::this_thread::sleep_for(1ms);
     LAPILLI_CHECK(!held.open());
 }
 
