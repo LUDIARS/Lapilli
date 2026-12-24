@@ -229,6 +229,8 @@ LAPILLI_TEST("release stops the pushes and frees the requestId") {
     LAPILLI_CHECK_EQ(ask(*peer, 1, request_body(kWork)), "response"s);
     const auto reply = handed.get_future().get();
     reply.release();
+    // release は I/O の糸で効く。効く前に足した続きは送られうるので、往復で効いたことを確かめてから足す
+    LAPILLI_CHECK_EQ(ask(*peer, 2, request_body(kEcho)), "response"s);
     feed->add(Json::object());
     reply.wake();
     LAPILLI_CHECK_EQ(ask(*peer, 1, request_body(kEcho)), "response"s);
