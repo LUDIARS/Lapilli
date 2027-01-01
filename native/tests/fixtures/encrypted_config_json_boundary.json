@@ -1,0 +1,23 @@
+{
+  "bom": {
+    "v": 1,
+    "salt": "AQEBAQEBAQEBAQEBAQEBAQ==",
+    "iv": "BQUFBQUFBQUFBQUF",
+    "tag": "hrVLFG9uGywXZ/6NYx8q7Q==",
+    "data": "GvGxMokywpR52566rJaSOPAJ"
+  },
+  "raw_nul": {
+    "v": 1,
+    "salt": "AgICAgICAgICAgICAgICAg==",
+    "iv": "BgYGBgYGBgYGBgYG",
+    "tag": "lVv8rDjrhHoQO5BvhefAMQ==",
+    "data": "DAEuE/HU6x0GnukbLXBAJQiPZDJWXJFo"
+  },
+  "valid": {
+    "v": 1,
+    "salt": "AwMDAwMDAwMDAwMDAwMDAw==",
+    "iv": "BwcHBwcHBwcHBwcH",
+    "tag": "pCW9+6X9je8TJP//pd6MeA==",
+    "data": "bfrwrVzaBSl6OZIT5YhOfN24RBVW4aO0Hjz6vio6/ChlmnS6P1BKnTzFENSEojlisRvmMe7mtuiTRHyecUbI8Yc="
+  }
+}

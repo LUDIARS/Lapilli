@@ -1,4 +1,5 @@
-#include "lapilli/json.hpp"
+// Domain: native-common
+#include "json_internal.h"
 
 #include <array>
 #include <charconv>
@@ -20,6 +21,14 @@ constexpr std::uint64_t kExact = 9007199254740992ULL; // 2^53
 
 [[noreturn]] void fail(JsonErrorKind kind, const std::string& what) { throw JsonError(kind, what); }
 
+// nlohmann_json flattens nonempty containers into an allocating stack during destruction.
+// Clear nested containers first when parsing bounded configuration input.
+void clear_bounded_tree(Json& value) noexcept {
+    if (!value.is_structured()) return;
+    for (auto& child : value) clear_bounded_tree(child);
+    value.clear();
+}
+
 // Builds the tree from nlohmann's SAX events. ordered_json's object insert (operator[] / emplace)
 // searches the whole object for the key first, which makes parsing an object of n keys O(n^2):
 // a few MiB of text with a million short keys would keep a thread busy for minutes. Each open
@@ -28,7 +37,15 @@ constexpr std::uint64_t kExact = 9007199254740992ULL; // 2^53
 // or fail as duplicate_key under parse_strict.
 class TreeBuilder {
 public:
-    TreeBuilder(lorica::input_budget& budget, bool reject_duplicate_keys) : budget_(budget), reject_duplicates_(reject_duplicate_keys) {}
+    TreeBuilder(lorica::input_budget& budget, bool reject_duplicate_keys,
+                bool clear_without_allocation)
+        : budget_(budget),
+          reject_duplicates_(reject_duplicate_keys),
+          clear_without_allocation_(clear_without_allocation) {}
+
+    ~TreeBuilder() {
+        if (clear_without_allocation_) clear_bounded_tree(root_);
+    }
 
     bool null() { return scalar(Json(nullptr)); }
     bool boolean(bool value) { return scalar(Json(value)); }
@@ -47,7 +64,12 @@ public:
         auto& members = static_cast<Json::object_t::Container&>(frame.node->get_ref<Json::object_t&>());
         const auto [slot, added] = frame.keys.try_emplace(name, members.size());
         if (!added && reject_duplicates_) fail(JsonErrorKind::duplicate_key, "JSON object has a duplicate key");
-        if (added) members.emplace_back(std::move(name), nullptr);
+        if (added) {
+            if (clear_without_allocation_ && members.size() == members.capacity()) {
+                grow_config_object(members);
+            }
+            members.emplace_back(std::move(name), nullptr);
+        }
         frame.slot = slot->second;
         return true;
     }
@@ -58,6 +80,18 @@ public:
     Json take() { return std::move(root_); }
 
 private:
+    static void grow_config_object(Json::object_t::Container& members) {
+        // The keys are const in ordered_json's vector pairs. Copy keys before moving
+        // values, so a throwing allocation only destroys null values in replacement.
+        Json::object_t::Container replacement;
+        replacement.reserve(members.empty() ? 1 : 2 * members.size());
+        for (const auto& member : members) replacement.emplace_back(member.first, nullptr);
+        for (std::size_t i = 0; i < members.size(); ++i) {
+            replacement[i].second = std::move(members[i].second);
+        }
+        members.swap(replacement);
+    }
+
     struct Frame {
         Json* node;
         std::unordered_map<std::string, std::size_t> keys; // objects only
@@ -77,6 +111,7 @@ private:
         }
         auto& members = static_cast<Json::object_t::Container&>(parent.node->get_ref<Json::object_t&>());
         Json& member = members[parent.slot].second;
+        if (clear_without_allocation_) clear_bounded_tree(member);
         member = std::move(value);
         return &member;
     }
@@ -99,13 +134,15 @@ private:
 
     lorica::input_budget& budget_;
     bool reject_duplicates_;
+    bool clear_without_allocation_;
     Json root_;
     std::vector<Frame> open_;
 };
 
-Json parse_charged(std::string_view text, lorica::input_budget& budget, bool reject_duplicate_keys) {
+Json parse_charged(std::string_view text, lorica::input_budget& budget, bool reject_duplicate_keys,
+                   bool clear_without_allocation = false) {
     if (!budget.consume(text.size(), 0, 1)) fail(JsonErrorKind::too_large, "JSON text exceeds its byte budget");
-    TreeBuilder builder(budget, reject_duplicate_keys);
+    TreeBuilder builder(budget, reject_duplicate_keys, clear_without_allocation);
     try {
         if (!Json::sax_parse(text.begin(), text.end(), &builder, Json::input_format_t::json, /*strict=*/true, /*ignore_comments=*/false))
             fail(JsonErrorKind::invalid, "JSON text is not valid");
@@ -160,6 +197,13 @@ Json parse_strict(std::string_view text, const StrictOptions& options) {
 Json parse(std::string_view text, const JsonLimits& limits) {
     lorica::input_budget budget(limits.budget());
     return parse(text, budget);
+}
+
+void detail::clear_config_tree(Json& value) noexcept { clear_bounded_tree(value); }
+
+Json detail::parse_config_json(std::string_view text, const JsonLimits& limits) {
+    lorica::input_budget budget(limits.budget());
+    return parse_charged(text, budget, false, true);
 }
 
 std::optional<Json> try_parse(std::string_view text, const JsonLimits& limits, std::string* why, JsonErrorKind* kind) {
@@ -229,7 +273,10 @@ double js_number_value(const Json& value) {
     return std::numeric_limits<double>::quiet_NaN();
 }
 
-void append_json_string(std::string& out, std::string_view text) {
+namespace {
+
+template <class Output>
+void write_string(Output& out, std::string_view text) {
     static constexpr const char* hex = "0123456789abcdef";
     out += '"';
     for (unsigned char c : text) {
@@ -254,13 +301,10 @@ void append_json_string(std::string& out, std::string_view text) {
     out += '"';
 }
 
-void append_json_number(std::string& out, double value) { out += number_to_json(value); }
-
-namespace {
-
-void write_number(std::string& out, const Json& value) {
+template <class Output>
+void write_number(Output& out, const Json& value) {
     if (value.is_number_float()) {
-        append_json_number(out, value.get<double>());
+        out += number_to_json(value.get<double>());
         return;
     }
     if (value.is_number_unsigned()) {
@@ -273,7 +317,8 @@ void write_number(std::string& out, const Json& value) {
     out += magnitude <= kExact ? std::to_string(i) : number_to_js_string(static_cast<double>(i));
 }
 
-void write(std::string& out, const Json& value, int indent, int level) {
+template <class Output>
+void write(Output& out, const Json& value, int indent, int level) {
     auto newline = [&](int depth) {
         out += '\n';
         out.append(static_cast<std::size_t>(indent) * static_cast<std::size_t>(depth), ' ');
@@ -292,9 +337,7 @@ void write(std::string& out, const Json& value, int indent, int level) {
     case Json::value_t::number_float:
         write_number(out, value);
         break;
-    case Json::value_t::string:
-        append_json_string(out, value.get_ref<const std::string&>());
-        break;
+    case Json::value_t::string: write_string(out, value.get_ref<const std::string&>()); break;
     case Json::value_t::array: {
         if (value.empty()) {
             out += "[]";
@@ -323,7 +366,7 @@ void write(std::string& out, const Json& value, int indent, int level) {
             if (!first) out += ',';
             first = false;
             if (indent > 0) newline(level + 1);
-            append_json_string(out, key);
+            write_string(out, key);
             out += indent > 0 ? ": " : ":";
             write(out, item, indent, level + 1);
         }
@@ -334,7 +377,38 @@ void write(std::string& out, const Json& value, int indent, int level) {
     }
 }
 
+class OutputBudget {
+public:
+    explicit OutputBudget(std::size_t limit) : remaining_(limit) {}
+
+    void operator+=(char) { charge(1); }
+    void operator+=(std::string_view text) { charge(text.size()); }
+    void append(std::size_t count, char) { charge(count); }
+    std::size_t remaining() const { return remaining_; }
+
+private:
+    void charge(std::size_t count) {
+        if (count > remaining_)
+            fail(JsonErrorKind::too_large, "JSON output exceeds its byte budget");
+        remaining_ -= count;
+    }
+
+    std::size_t remaining_;
+};
+
 } // namespace
+
+void append_json_string(std::string& out, std::string_view text) { write_string(out, text); }
+
+void append_json_number(std::string& out, double value) { out += number_to_json(value); }
+
+void detail::stringify_bounded(const Json& value, std::string& out, std::size_t max_bytes) {
+    OutputBudget budget(max_bytes);
+    write(budget, value, 0, 0);
+    out.clear();
+    out.reserve(max_bytes - budget.remaining());
+    write(out, value, 0, 0);
+}
 
 std::string stringify(const Json& value, int indent) {
     std::string out;

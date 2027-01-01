@@ -4,6 +4,7 @@
 # Targets (all static, all hardened with lorica_harden_target()):
 #   Lapilli::core      json, text, js_math, process, lines, fs, cli, ordered, url, budget
 #   Lapilli::crypto    sha256 / HMAC / random / base64 / hex over OpenSSL 3     (LAPILLI_NATIVE_CRYPTO)
+#   Lapilli::encrypted_config  v1 encrypted JSON blobs                      (LAPILLI_NATIVE_CRYPTO)
 #   Lapilli::one_shot  the claude -p / codex exec launch boundary                (LAPILLI_NATIVE_ONE_SHOT)
 #   Lapilli::net       HTTP server (+ WebSocket) / client (Beast), TLS (OpenSSL), SSRF policy  (LAPILLI_NATIVE_NET)
 #   Lapilli::test_main the registry test runner's main() for lapilli/test/check.hpp
@@ -64,6 +65,14 @@ if(LAPILLI_NATIVE_CRYPTO)
   target_include_directories(lapilli_crypto PUBLIC "${LAPILLI_INCLUDE_DIR}")
   target_link_libraries(lapilli_crypto PUBLIC Lorica::boundary OpenSSL::Crypto)
   lapilli_configure_target(lapilli_crypto)
+
+  add_library(lapilli_encrypted_config STATIC src/encrypted_config/blob.cpp src/encrypted_config/read.cpp)
+  add_library(Lapilli::encrypted_config ALIAS lapilli_encrypted_config)
+  target_sources(lapilli_encrypted_config PUBLIC FILE_SET HEADERS BASE_DIRS "${LAPILLI_INCLUDE_DIR}" FILES
+    include/lapilli/encrypted_config/blob.h include/lapilli/encrypted_config/read.h include/lapilli/expected.h)
+  target_link_libraries(lapilli_encrypted_config PUBLIC lapilli_core PRIVATE lapilli_crypto)
+  set_target_properties(lapilli_encrypted_config PROPERTIES CXX_EXTENSIONS OFF)
+  lapilli_configure_target(lapilli_encrypted_config)
 endif()
 
 if(LAPILLI_NATIVE_ONE_SHOT)
@@ -110,8 +119,39 @@ if(LAPILLI_NATIVE_TESTS)
   lapilli_add_test(ordered lapilli_core)
   lapilli_add_test(url lapilli_core)
   lapilli_add_test(check lapilli_core)
+  lapilli_add_test(expected lapilli_core)
   if(LAPILLI_NATIVE_CRYPTO)
     lapilli_add_test(crypto lapilli_crypto)
+    lapilli_add_test(encrypted_config lapilli_encrypted_config)
+    lapilli_add_test(encrypted_config_read lapilli_encrypted_config)
+    target_compile_definitions(lapilli_test_encrypted_config_read PRIVATE
+      LAPILLI_CONFIG_READ_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/encrypted_config_read_node.json")
+    target_compile_definitions(lapilli_test_encrypted_config PRIVATE
+      LAPILLI_BLOB_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/encrypted_config_node.json"
+      LAPILLI_BLOB_INVALID_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/encrypted_config_invalid_json.json"
+      LAPILLI_BLOB_JSON_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/encrypted_config_json_boundary.json")
+    add_executable(lapilli_encrypted_config_failure tests/fixtures/encrypted_config_failure.cpp)
+    target_link_libraries(lapilli_encrypted_config_failure PRIVATE lapilli_encrypted_config)
+    lapilli_configure_target(lapilli_encrypted_config_failure)
+    add_test(NAME lapilli.encrypted_config_failure COMMAND "${CMAKE_COMMAND}"
+      "-DFAILURE_PROBE=$<TARGET_FILE:lapilli_encrypted_config_failure>"
+      "-DJSON_FIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/encrypted_config_oom_duplicate.json"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/encrypted_config_failure_test.cmake")
+
+    # Optional cross-language verification. Node is needed only when explicitly
+    # supplied to run the old TypeScript source against the synthetic emitter.
+    set(LAPILLI_NODE_FOR_INTEROP "" CACHE FILEPATH "Node 22.18+ for encrypted-config interop tests")
+    if(LAPILLI_NODE_FOR_INTEROP)
+      add_executable(lapilli_encrypted_config_emit tests/fixtures/encrypted_config_emit.cpp)
+      target_link_libraries(lapilli_encrypted_config_emit PRIVATE lapilli_encrypted_config)
+      lapilli_configure_target(lapilli_encrypted_config_emit)
+      add_test(NAME lapilli.encrypted_config_node COMMAND "${LAPILLI_NODE_FOR_INTEROP}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/encrypted_config_node_test.mjs"
+        "$<TARGET_FILE:lapilli_encrypted_config_emit>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../packages/encrypted-config/src/crypto.ts"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/encrypted_config_json_boundary.json")
+      set_tests_properties(lapilli.encrypted_config_node PROPERTIES TIMEOUT 30)
+    endif()
   endif()
   if(LAPILLI_NATIVE_ONE_SHOT)
     lapilli_add_test(one_shot lapilli_one_shot)
