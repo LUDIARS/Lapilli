@@ -1,0 +1,96 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "ninja-dev",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../build-native/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "LAPILLI_NATIVE_CRYPTO": "ON",
+        "LAPILLI_NATIVE_NET": "ON",
+        "LAPILLI_NATIVE_ONE_SHOT": "ON",
+        "LAPILLI_NATIVE_TESTS": "ON"
+      }
+    },
+    {
+      "name": "verify",
+      "inherits": "ninja-dev",
+      "cacheVariables": {
+        "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+        "CMAKE_VERIFY_INTERFACE_HEADER_SETS": "ON"
+      }
+    },
+    {
+      "name": "asan-ubsan",
+      "inherits": "verify",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++-19",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "ninja-dev",
+      "configurePreset": "ninja-dev"
+    },
+    {
+      "name": "verify",
+      "configurePreset": "verify",
+      "targets": [
+        "all",
+        "all_verify_interface_header_sets"
+      ]
+    },
+    {
+      "name": "asan-ubsan",
+      "configurePreset": "asan-ubsan",
+      "targets": [
+        "all",
+        "all_verify_interface_header_sets"
+      ]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "ninja-dev",
+      "configurePreset": "ninja-dev",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "verify",
+      "inherits": "ninja-dev",
+      "configurePreset": "verify"
+    },
+    {
+      "name": "asan-ubsan",
+      "inherits": "ninja-dev",
+      "configurePreset": "asan-ubsan",
+      "environment": {
+        "ASAN_OPTIONS": "detect_stack_use_after_return=1"
+      },
+      "filter": {
+        "exclude": {
+          "label": "gpu"
+        }
+      }
+    }
+  ]
+}
