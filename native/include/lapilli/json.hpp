@@ -1,3 +1,4 @@
+// Domain: native-common
 // JSON text in and out with the JavaScript semantics of the Node services:
 //  - Json is nlohmann::ordered_json: object keys keep insertion order, as a JS object does.
 //  - parse(): JSON.parse after the text and every value in it are charged to a Lorica budget

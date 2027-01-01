@@ -1,0 +1,15 @@
+{
+  "plain": {
+    "plain": "126",
+    "__proto__": "literal-own-key"
+  },
+  "secrets": {
+    "secret": {
+      "v": 1,
+      "salt": "DwXCeP0Eon0kZt9OJ0pPiQ==",
+      "iv": "H7P+jnNvf7Hlypwr",
+      "tag": "KCGPgs+68hDMSazPLjvd2Q==",
+      "data": "+ykoAiQi7tLzPrYLJkkXV/rOJF7qWXyF2g=="
+    }
+  }
+}

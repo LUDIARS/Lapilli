@@ -51,3 +51,19 @@ consumer は `StoreOptions` (どのキーがシークletか、env 変数名、�
 - データスキーマ: [data/encrypted-config-store.md](../data/encrypted-config-store.md)
 - 暗号プリミティブ: [feature/encrypted-config-crypto.md](./encrypted-config-crypto.md)
 - 公開 API: [interface/encrypted-config.md](../interface/encrypted-config.md)
+
+## Native 読み取り統合
+
+`Lapilli::encrypted_config` の `read_config_strict(path, master_secret)` と
+`parse_config_strict(document, master_secret)` は、全設定の文字列マップか固定エラーを
+返す。前者は呼び出し元が指定した信頼済みのローカル通常ファイルを読む。パスと鍵の
+解決は呼び出し元が担当する。起動時の取得には strict 契約を用い、欠損、破損、型不正、
+区分間の同名キー、未対応形式、復号不能をエラーにする。エラーには設定キー、値、
+ファイルパス、鍵、下位例外を含めない。戻り値のキー順は C++ のマップ順。
+新しいAPIは読み取り専用。従来の TypeScript API と永続形式は引き続き利用できる。
+
+受理する暗号形式は標準 v1。デコード後の salt/IV/tag は 16/12/16 バイトで、
+未知版と非標準長を拒否する。Base64 表記の読み取りは既存 native blob API と同一。
+JSON 文書全体には 32 MiB の入力上限と共通 JSON の深さ・要素数上限を適用する。
+各 blob の上限は変更しない。Node 互換の正常系は旧 `encryptJson` 由来の合成 fixture
+`native/tests/fixtures/encrypted_config_read_node.json` で再現する。
